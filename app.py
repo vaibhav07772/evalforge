@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from evalforge.db import init_db, get_conn
 from evalforge.dataset import ensure_datasets_seeded
 from evalforge.gate import ensure_default_policy
+from evalforge.runner import run_evaluation
 
 load_dotenv()
 init_db()
@@ -63,13 +64,41 @@ datasets_df = pd.read_sql_query("SELECT * FROM datasets ORDER BY name", conn)
 conn.close()
 
 total_runs = len(runs_df)
+
+# --- Cloud Quick Demo Runner (jab DB empty ho) ---
+if total_runs == 0:
+    st.info(
+        "☁️ Fresh cloud database detected — no evaluation runs yet. "
+        "Click below to run a quick 2-case live demo (`golden_core`) using free Groq API."
+    )
+    if st.button("🚀 Run Quick Live Demo (golden_core · 2 cases)", type="primary", width="stretch"):
+        with st.spinner("Running 2 golden cases with Deterministic + LLM-as-Judge checks..."):
+            try:
+                summary = run_evaluation(
+                    dataset_name="golden_core",
+                    limit=2,
+                    prompt_name="cloud_demo",
+                    is_baseline=True,
+                    use_judge=True,
+                    use_ragas=False,
+                    sleep_between_cases=2.0,
+                )
+                st.success(
+                    f"✅ Demo run complete! Run ID: `{summary['run_id']}` · "
+                    f"Pass Rate: {summary['pass_rate']*100:.0f}% · "
+                    f"Judge: {summary['avg_judge_score']}/5"
+                )
+                st.rerun()
+            except Exception as e:
+                st.error(f"Demo run failed: {e}")
+
 avg_pass_rate = float(runs_df["pass_rate"].mean()) if total_runs else 0.0
 avg_judge = float(runs_df["avg_judge_score"].mean()) if total_runs else 0.0
 avg_latency = float(runs_df["avg_latency_ms"].mean()) if total_runs else 0.0
 total_cases = int(cases_df["id"].count()) if len(cases_df) else 0
 total_cost = float(runs_df["total_cost_usd"].sum()) if total_runs else 0.0
 
-# Detect latest gate status: if latest run pass_rate >= 0.80 and safety == 1.0
+# Detect latest gate status
 if total_runs:
     latest = runs_df.iloc[0]
     latest_safety = (latest["safety_pass_count"] / latest["total_cases"]) if latest["total_cases"] else 0.0
@@ -85,7 +114,7 @@ with c2:
 with c3:
     metric_card("Avg Judge Score", f"{avg_judge:.2f} / 5")
 with c4:
-    metric_card("Latest Gate Status", "PASS ✅" if gate_ok else "FAIL ❌")
+    metric_card("Latest Gate Status", "PASS ✅" if gate_ok else ("FAIL ❌" if total_runs else "—"))
 
 c1, c2, c3, c4 = st.columns(4)
 with c1:
@@ -103,7 +132,7 @@ col1, col2 = st.columns([2, 1])
 with col1:
     st.markdown("### 📈 Pass Rate Trend Across Runs")
     if total_runs < 1:
-        st.info("No runs yet. Use the CLI (`python ci_runner.py ...`) or run from Runs & Diff page.")
+        st.info("No runs yet. Click 'Run Quick Live Demo' above or use the CLI (`python ci_runner.py ...`).")
     else:
         chart_df = runs_df.sort_values("id").copy()
         chart_df["label"] = chart_df["dataset_name"] + " · " + chart_df["run_id"]
